@@ -63,6 +63,7 @@ def _cfg():
         ),
         "trust_fwd": os.environ.get("TRUST_X_FORWARDED_FOR", "1").strip().lower()
         not in ("0", "false", "no"),
+        "client_param": os.environ.get("UPSTREAM_CLIENT", "dict-chrome-ex").strip(),
     }
 
 
@@ -148,6 +149,24 @@ def strip_auth_params(query):
     pairs = [p for p in query.split("&")
              if p.split("=", 1)[0] not in ("key", "token")]
     return "&".join(pairs)
+
+
+def rewrite_client(query):
+    """把 client 参数统一改成可用值（默认 dict-chrome-ex），避免 gtx 被谷歌 429。"""
+    cp = CFG.get("client_param", "")
+    if not cp:
+        return query
+    pairs = [x for x in query.split("&") if x]
+    out, found = [], False
+    for x in pairs:
+        if x.split("=", 1)[0] == "client":
+            out.append("client=" + cp)
+            found = True
+        else:
+            out.append(x)
+    if not found:
+        out.append("client=" + cp)
+    return "&".join(out)
 
 
 def upstream_fetch(method, path_qs, body, content_type):
@@ -352,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "missing_q"})
             to = payload.get("to") or payload.get("target") or "zh-CN"
             src = payload.get("from") or payload.get("source") or "auto"
-            up_qs = ("/translate_a/single?client=gtx&sl=" + urllib.parse.quote(src)
+            up_qs = ("/translate_a/single?client=" + urllib.parse.quote(CFG["client_param"]) + "&sl=" + urllib.parse.quote(src)
                      + "&tl=" + urllib.parse.quote(to)
                      + "&dt=t&q=" + urllib.parse.quote(q))
             status, resp_ctype, data, cached = proxy_cached("GET", up_qs, None, None)
@@ -374,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                                         "detail": type(exc).__name__})
 
         if path.startswith("/translate_a/") or path.startswith("/translate_"):
-            clean = strip_auth_params(query)
+            clean = rewrite_client(strip_auth_params(query))
             up_qs = path + ("?" + clean if clean else "")
             if method == "GET":
                 st, ct, data, cached = proxy_cached("GET", up_qs, None, None)
